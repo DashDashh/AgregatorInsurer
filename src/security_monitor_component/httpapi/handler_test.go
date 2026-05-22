@@ -13,9 +13,13 @@ import (
 type fakeStore struct {
 	alerts     []*domain.SecurityAlert
 	resolvedID string
+	status     string
+	limit      int
 }
 
-func (f *fakeStore) ListSecurityAlerts(string, int) []*domain.SecurityAlert {
+func (f *fakeStore) ListSecurityAlerts(status string, limit int) []*domain.SecurityAlert {
+	f.status = status
+	f.limit = limit
 	return f.alerts
 }
 
@@ -41,6 +45,17 @@ func TestListAlertsRequiresOperator(t *testing.T) {
 	}
 }
 
+func TestListAlertsRequiresAuth(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/security/alerts", nil)
+	rec := httptest.NewRecorder()
+
+	NewHandler(&fakeStore{}, "test-secret").ListAlerts(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+}
+
 func TestListAlertsReturnsStoredAlerts(t *testing.T) {
 	token, err := auth.NewToken("operator-1", "operator", "test-secret")
 	if err != nil {
@@ -56,7 +71,7 @@ func TestListAlertsReturnsStoredAlerts(t *testing.T) {
 		CreatedAt: time.Now().UTC(),
 	}}}
 
-	req := httptest.NewRequest(http.MethodGet, "/security/alerts?status=open", nil)
+	req := httptest.NewRequest(http.MethodGet, "/security/alerts?status=open&limit=5", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 
@@ -64,6 +79,30 @@ func TestListAlertsReturnsStoredAlerts(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if repo.status != "open" || repo.limit != 5 {
+		t.Fatalf("query passed to store = status %q limit %d, want open/5", repo.status, repo.limit)
+	}
+}
+
+func TestListAlertsUsesDefaultLimitForInvalidLimit(t *testing.T) {
+	token, err := auth.NewToken("operator-1", "operator", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+	repo := &fakeStore{}
+
+	req := httptest.NewRequest(http.MethodGet, "/security/alerts?limit=bad", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	NewHandler(repo, "test-secret").ListAlerts(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if repo.limit != 100 {
+		t.Fatalf("limit = %d, want 100", repo.limit)
 	}
 }
 
@@ -85,5 +124,39 @@ func TestResolveAlert(t *testing.T) {
 	}
 	if repo.resolvedID != "alert-1" {
 		t.Fatalf("resolvedID = %q, want alert-1", repo.resolvedID)
+	}
+}
+
+func TestResolveAlertRejectsEmptyID(t *testing.T) {
+	token, err := auth.NewToken("operator-1", "operator", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/security/alerts//resolve", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	NewHandler(&fakeStore{}, "test-secret").ResolveAlert(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+func TestResolveAlertReturnsNotFound(t *testing.T) {
+	token, err := auth.NewToken("operator-1", "operator", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/security/alerts/missing/resolve", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	NewHandler(&fakeStore{}, "test-secret").ResolveAlert(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
 }

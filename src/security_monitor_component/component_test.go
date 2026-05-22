@@ -1,6 +1,7 @@
 package security_monitor_component
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/kirilltahmazidi/aggregator/src/shared/domain"
@@ -13,6 +14,49 @@ type captureSink struct {
 
 func (s *captureSink) Emit(alert Alert) {
 	s.alerts = append(s.alerts, alert)
+}
+
+type fakeAlertStore struct {
+	saved []*domain.SecurityAlert
+	err   error
+}
+
+func (s *fakeAlertStore) SaveSecurityAlert(alert *domain.SecurityAlert) error {
+	s.saved = append(s.saved, alert)
+	return s.err
+}
+
+func TestNewUsesDefaultSinkWhenNil(t *testing.T) {
+	monitor := New(nil)
+
+	if monitor == nil || monitor.sink == nil {
+		t.Fatal("monitor sink is nil")
+	}
+}
+
+func TestStoreSinkPersistsAlertAndForwardsToNextSink(t *testing.T) {
+	store := &fakeAlertStore{}
+	next := &captureSink{}
+	alert := newAlert(" code ", " high ", " source ", " order-1 ", " message ")
+
+	StoreSink{Store: store, Next: next}.Emit(alert)
+
+	if len(next.alerts) != 1 {
+		t.Fatalf("next alerts = %d, want 1", len(next.alerts))
+	}
+	if len(store.saved) != 1 {
+		t.Fatalf("saved alerts = %d, want 1", len(store.saved))
+	}
+	if store.saved[0].Code != "code" || store.saved[0].OrderID != "order-1" {
+		t.Fatalf("saved alert = %+v", store.saved[0])
+	}
+}
+
+func TestStoreSinkIgnoresNilStoreAndStoreErrors(t *testing.T) {
+	alert := newAlert("incident_reported", "high", "incident", "order-1", "message")
+
+	StoreSink{}.Emit(alert)
+	StoreSink{Store: &fakeAlertStore{err: errors.New("db down")}}.Emit(alert)
 }
 
 func TestIncidentReportedEmitsHighSeverityAlert(t *testing.T) {
@@ -57,6 +101,34 @@ func TestOrderFailedUsesDefaultMessage(t *testing.T) {
 	}
 }
 
+func TestInvalidSystemMessageEmitsMediumAlert(t *testing.T) {
+	sink := &captureSink{}
+	monitor := New(sink)
+
+	alert := monitor.InvalidSystemMessage(" kafka ", "bad payload")
+
+	if alert.Code != "invalid_system_message" || alert.Severity != "medium" || alert.Source != "kafka" {
+		t.Fatalf("alert = %+v", alert)
+	}
+	if len(sink.alerts) != 1 {
+		t.Fatalf("sink alerts = %d, want 1", len(sink.alerts))
+	}
+}
+
+func TestDeadLetterPublishedEmitsMediumAlert(t *testing.T) {
+	sink := &captureSink{}
+	monitor := New(sink)
+
+	alert := monitor.DeadLetterPublished("componentbus", "message sent to dlt")
+
+	if alert.Code != "dead_letter_published" || alert.Message != "message sent to dlt" {
+		t.Fatalf("alert = %+v", alert)
+	}
+	if len(sink.alerts) != 1 {
+		t.Fatalf("sink alerts = %d, want 1", len(sink.alerts))
+	}
+}
+
 func TestPriceOfferReceivedAlertsOnMissingSecurityGoals(t *testing.T) {
 	sink := &captureSink{}
 	monitor := New(sink)
@@ -85,6 +157,21 @@ func TestPriceOfferReceivedIgnoresCoveredSecurityGoals(t *testing.T) {
 
 	if len(alerts) != 0 {
 		t.Fatalf("alerts = %d, want 0", len(alerts))
+	}
+	if len(sink.alerts) != 0 {
+		t.Fatalf("sink alerts = %d, want 0", len(sink.alerts))
+	}
+}
+
+func TestPriceOfferReceivedIgnoresNilOrderAndOrdersWithoutSecurityGoals(t *testing.T) {
+	sink := &captureSink{}
+	monitor := New(sink)
+
+	if alerts := monitor.PriceOfferReceived(nil, models.PriceOfferPayload{}); len(alerts) != 0 {
+		t.Fatalf("nil order alerts = %d, want 0", len(alerts))
+	}
+	if alerts := monitor.PriceOfferReceived(&domain.Order{ID: "order-1"}, models.PriceOfferPayload{}); len(alerts) != 0 {
+		t.Fatalf("no-goals alerts = %d, want 0", len(alerts))
 	}
 	if len(sink.alerts) != 0 {
 		t.Fatalf("sink alerts = %d, want 0", len(sink.alerts))
