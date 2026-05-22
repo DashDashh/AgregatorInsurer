@@ -153,6 +153,52 @@
                 </table>
             </div>
         </div>
+
+        <div id="orderDetailsSection" class="bg-white p-6 rounded-lg shadow-md hidden">
+            <div class="flex items-start justify-between gap-4 mb-4">
+                <h2 class="text-xl font-semibold">Детали заказа</h2>
+                <button id="closeOrderDetailsBtn" class="bg-gray-200 px-3 py-1 rounded text-sm hover:bg-gray-300 transition-colors duration-300">Закрыть</button>
+            </div>
+            <div id="orderDetailsBody" class="space-y-3 text-sm"></div>
+        </div>
+
+        <div id="securityAlertsSection" class="bg-white p-6 rounded-lg shadow-md hidden">
+            <div class="flex flex-col gap-3 mb-4 md:flex-row md:items-center md:justify-between">
+                <h2 class="text-xl font-semibold">Security Alerts</h2>
+                <div class="flex items-center gap-2">
+                    <select id="securityAlertStatus" class="border p-2 rounded text-sm">
+                        <option value="open">Открытые</option>
+                        <option value="resolved">Закрытые</option>
+                        <option value="">Все</option>
+                    </select>
+                    <button id="refreshSecurityAlertsBtn" class="bg-gray-200 px-4 py-2 rounded shadow hover:bg-gray-300 transition-colors duration-300">Обновить</button>
+                </div>
+            </div>
+            <div id="securityAlertsList" class="space-y-3 text-sm"></div>
+        </div>
+
+        <div id="dronesSection" class="bg-white p-6 rounded-lg shadow-md hidden">
+            <div class="flex flex-col gap-3 mb-4 md:flex-row md:items-center md:justify-between">
+                <h2 class="text-xl font-semibold">Дроны эксплуатанта</h2>
+                <button id="refreshDronesBtn" class="bg-gray-200 px-4 py-2 rounded shadow hover:bg-gray-300 transition-colors duration-300">Обновить</button>
+            </div>
+            <form id="droneForm" class="grid grid-cols-1 gap-3 mb-4 md:grid-cols-3">
+                <input type="text" id="droneName" placeholder="Название дрона" class="border p-2 rounded" required>
+                <select id="droneStatus" class="border p-2 rounded">
+                    <option value="available">available</option>
+                    <option value="busy">busy</option>
+                    <option value="maintenance">maintenance</option>
+                </select>
+                <button type="submit" class="bg-green-500 text-white p-2 rounded hover:bg-green-600 transition-colors duration-300">Добавить дрон</button>
+                <div class="md:col-span-3 grid grid-cols-2 gap-2 text-sm bg-gray-50 border border-gray-200 p-3 rounded-md">
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="drone_sec_goals" value="ЦБ1" class="w-4 h-4 rounded text-green-600 focus:ring-green-500">ЦБ1</label>
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="drone_sec_goals" value="ЦБ2" class="w-4 h-4 rounded text-green-600 focus:ring-green-500">ЦБ2</label>
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="drone_sec_goals" value="ЦБ3" class="w-4 h-4 rounded text-green-600 focus:ring-green-500">ЦБ3</label>
+                    <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="drone_sec_goals" value="ЦБ4" class="w-4 h-4 rounded text-green-600 focus:ring-green-500">ЦБ4</label>
+                </div>
+            </form>
+            <div id="dronesList" class="space-y-3 text-sm"></div>
+        </div>
     </div>
 
     <script>
@@ -359,6 +405,70 @@
             `;
         }
 
+        function formatMoney(value) {
+            const number = Number(value || 0);
+            return number ? `${number.toLocaleString('ru-RU')} руб.` : '-';
+        }
+
+        function formatDate(value) {
+            if (!value) return '-';
+            const date = new Date(value);
+            if (Number.isNaN(date.getTime())) return '-';
+            return date.toLocaleString('ru-RU');
+        }
+
+        function renderGoals(goals) {
+            if (!Array.isArray(goals) || goals.length === 0) return '-';
+            return goals.map(goal => `<span class="inline-block bg-blue-50 text-blue-700 border border-blue-100 px-2 py-1 rounded mr-1 mb-1">${escapeHTML(goal)}</span>`).join('');
+        }
+
+        function statusBadgeHTML(status) {
+            const labels = {
+                pending: ['Ожидает отправки', 'bg-gray-200 text-gray-700'],
+                searching: ['Ищет исполнителя', 'bg-orange-200 text-orange-800'],
+                matched: ['Есть предложение', 'bg-blue-200 text-blue-800'],
+                confirmed: ['Подтверждено', 'bg-indigo-200 text-indigo-800'],
+                completed_pending_confirmation: ['Ожидает подтверждения', 'bg-yellow-200 text-yellow-800'],
+                completed: ['Завершено', 'bg-green-200 text-green-800'],
+                dispute: ['Спор', 'bg-red-200 text-red-800']
+            };
+            const [label, classes] = labels[status] || [status || 'Неизвестно', 'bg-gray-100 text-gray-700'];
+            return `<span class="${classes} px-2 py-1 rounded">${escapeHTML(label)}</span>`;
+        }
+
+        function detailRow(label, value) {
+            return `
+                <div class="rounded bg-gray-50 border border-gray-100 p-3">
+                    <div class="text-xs uppercase text-gray-400">${escapeHTML(label)}</div>
+                    <div class="mt-1 break-all text-gray-800">${value}</div>
+                </div>
+            `;
+        }
+
+        function renderOrderDetails(order) {
+            const route = order.mission_type === 'agro'
+                ? `СЗ: ${order.top_left_lat}, ${order.top_left_lon}; ЮВ: ${order.bottom_right_lat}, ${order.bottom_right_lon}`
+                : `От: ${order.from_lat}, ${order.from_lon}; До: ${order.to_lat}, ${order.to_lon}`;
+
+            document.getElementById('orderDetailsBody').innerHTML = `
+                <div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+                    ${detailRow('ID', escapeHTML(order.id))}
+                    ${detailRow('Статус', statusBadgeHTML(order.status))}
+                    ${detailRow('Описание', escapeHTML(order.description || '-'))}
+                    ${detailRow('Миссия', escapeHTML(order.mission_type || 'delivery'))}
+                    ${detailRow('Бюджет', escapeHTML(formatMoney(order.budget)))}
+                    ${detailRow('Предложенная цена', escapeHTML(formatMoney(order.offered_price)))}
+                    ${detailRow('Заказчик', escapeHTML(order.customer_id || '-'))}
+                    ${detailRow('Эксплуатант', escapeHTML(order.operator_id || '-'))}
+                    ${detailRow('Комиссия', escapeHTML(formatMoney(order.commission_amount)))}
+                    ${detailRow('Сумма эксплуатанту', escapeHTML(formatMoney(order.operator_amount)))}
+                    ${detailRow('Маршрут / зона', escapeHTML(route))}
+                    ${detailRow('Цели безопасности', renderGoals(order.security_goals))}
+                </div>
+            `;
+            document.getElementById('orderDetailsSection').classList.remove('hidden');
+        }
+
         function renderProfile() {
             const profileRole = document.getElementById('profileRole');
             const profileDetails = document.getElementById('profileDetails');
@@ -391,6 +501,9 @@
             const authInfo = document.getElementById('authInfo');
             const orderSection = document.getElementById('orderSection');
             const ordersSection = document.getElementById('ordersSection');
+            const orderDetailsSection = document.getElementById('orderDetailsSection');
+            const securityAlertsSection = document.getElementById('securityAlertsSection');
+            const dronesSection = document.getElementById('dronesSection');
             const orderCustomerId = document.getElementById('orderCustomerId');
             const profilePanel = document.getElementById('profilePanel');
 
@@ -401,6 +514,9 @@
                 registrationSection.classList.remove('hidden');
                 orderSection.classList.add('hidden');
                 ordersSection.classList.add('hidden');
+                orderDetailsSection.classList.add('hidden');
+                securityAlertsSection.classList.add('hidden');
+                dronesSection.classList.add('hidden');
                 profilePanel.classList.add('hidden');
                 authInfo.textContent = '';
                 return;
@@ -412,6 +528,8 @@
             registrationSection.classList.add('hidden');
             orderSection.classList.toggle('hidden', currentUser.role !== 'customer');
             ordersSection.classList.remove('hidden');
+            securityAlertsSection.classList.toggle('hidden', currentUser.role !== 'operator');
+            dronesSection.classList.toggle('hidden', currentUser.role !== 'operator');
             authInfo.textContent = `${getRoleLabel(currentUser.role)}: ${currentUser.name || currentUser.id}`;
             renderProfile();
 
@@ -425,6 +543,10 @@
             }
 
             loadOrders();
+            if (currentUser.role === 'operator') {
+                loadSecurityAlerts();
+                loadDrones();
+            }
         }
 
         function saveAuthUser(user) {
@@ -588,32 +710,38 @@
 
             orders.forEach(order => {
                 const tr = document.createElement('tr');
-                
-                let statusBadge = '';
-                if (order.status === 'pending') statusBadge = '<span class="bg-gray-200 text-gray-700 px-2 py-1 rounded">Ожидает отправки</span>';
-                else if (order.status === 'searching') statusBadge = '<span class="bg-orange-200 text-orange-800 px-2 py-1 rounded">Ищет исполнителя</span>';
-                else if (order.status === 'matched') statusBadge = '<span class="bg-blue-200 text-blue-800 px-2 py-1 rounded">Есть предложение</span>';
-                else if (order.status === 'confirmed') statusBadge = '<span class="bg-indigo-200 text-indigo-800 px-2 py-1 rounded">Подтверждено</span>';
-                else if (order.status === 'completed') statusBadge = '<span class="bg-green-200 text-green-800 px-2 py-1 rounded">Завершено</span>';
-                else if (order.status === 'dispute') statusBadge = '<span class="bg-red-200 text-red-800 px-2 py-1 rounded">Спор</span>';
 
-                let actionHTML = '-';
+                const actions = [`<button onclick="viewOrder('${order.id}')" class="bg-gray-200 px-2 py-1 rounded text-xs hover:bg-gray-300 transition-colors duration-300">Детали</button>`];
                 if (order.status === 'matched' && currentUser.role === 'customer') {
-                    actionHTML = `<button onclick="confirmPrice('${order.id}', '${order.operator_id}', ${order.offered_price})" class="bg-green-500 text-white px-2 py-1 rounded text-xs hover:bg-green-600 transition-colors duration-300">Согласиться на ${order.offered_price} руб.</button>`;
+                    actions.push(`<button onclick="confirmPrice('${order.id}', '${order.operator_id}', ${order.offered_price})" class="bg-green-500 text-white px-2 py-1 rounded text-xs hover:bg-green-600 transition-colors duration-300">Согласиться</button>`);
+                }
+                if (order.status === 'completed_pending_confirmation' && currentUser.role === 'customer') {
+                    actions.push(`<button onclick="confirmCompletion('${order.id}')" class="bg-emerald-500 text-white px-2 py-1 rounded text-xs hover:bg-emerald-600 transition-colors duration-300">Завершить</button>`);
                 } else if ((order.status === 'pending' || order.status === 'searching') && currentUser.role === 'operator') {
-                    actionHTML = `<button onclick="offerPrice('${order.id}', ${order.budget})" class="bg-blue-500 text-white px-2 py-1 rounded text-xs hover:bg-blue-600 transition-colors duration-300">Предложить цену</button>`;
+                    actions.push(`<button onclick="offerPrice('${order.id}', ${order.budget})" class="bg-blue-500 text-white px-2 py-1 rounded text-xs hover:bg-blue-600 transition-colors duration-300">Предложить цену</button>`);
+                }
+                if (order.status !== 'completed' && order.status !== 'dispute') {
+                    actions.push(`<button onclick="reportIncident('${order.id}')" class="bg-red-500 text-white px-2 py-1 rounded text-xs hover:bg-red-600 transition-colors duration-300">Инцидент</button>`);
                 }
 
                 tr.innerHTML = `
-                    <td class="border p-2 font-mono text-xs max-w-xs truncate" title="${order.id}">${order.id}</td>
-                    <td class="border p-2">${order.description}</td>
-                    <td class="border p-2">${order.budget}</td>
-                    <td class="border p-2">${statusBadge}</td>
-                    <td class="border p-2 text-center">${actionHTML}</td>
+                    <td class="border p-2 font-mono text-xs max-w-xs truncate" title="${escapeHTML(order.id)}">${escapeHTML(order.id)}</td>
+                    <td class="border p-2">${escapeHTML(order.description || '-')}</td>
+                    <td class="border p-2">${escapeHTML(formatMoney(order.budget))}</td>
+                    <td class="border p-2">${statusBadgeHTML(order.status)}</td>
+                    <td class="border p-2">
+                        <div class="flex flex-wrap justify-center gap-2">${actions.join('')}</div>
+                    </td>
                 `;
                 tbody.appendChild(tr);
             });
         }
+
+        window.viewOrder = async function(orderId) {
+            const order = await apiCall(`/orders/${orderId}`);
+            if (!order) return;
+            renderOrderDetails(order);
+        };
 
         // 5. Подтверждение цены
         window.confirmPrice = async function(orderId, operatorId, price) {
@@ -625,6 +753,15 @@
             showNotification({ title: 'Цена подтверждена', message: 'Ожидаем исполнителя!' });
             loadOrders();
         }
+
+        window.confirmCompletion = async function(orderId) {
+            const result = await apiCall(`/orders/${orderId}/confirm-completion`, 'POST');
+            if (!result) return;
+
+            showNotification({ title: 'Заказ завершён', message: `ID: ${orderId}` });
+            loadOrders();
+            viewOrder(orderId);
+        };
 
         window.offerPrice = async function(orderId, budget) {
             const value = prompt('Введите цену предложения, руб.', budget || '');
@@ -643,8 +780,144 @@
             loadOrders();
         }
 
+        window.reportIncident = async function(orderId) {
+            const reason = prompt('Причина инцидента', 'drone_lost');
+            if (reason === null) return;
+            if (!reason.trim()) {
+                showNotification({ title: 'Некорректный инцидент', message: 'Причина обязательна.', type: 'error' });
+                return;
+            }
+
+            const description = prompt('Описание инцидента', '') || '';
+            const damageRaw = prompt('Оценка ущерба, руб.', '0');
+            if (damageRaw === null) return;
+
+            const damageAmount = Number(String(damageRaw).replace(',', '.'));
+            if (Number.isNaN(damageAmount) || damageAmount < 0) {
+                showNotification({ title: 'Некорректный ущерб', message: 'Введите неотрицательное число.', type: 'error' });
+                return;
+            }
+
+            const result = await apiCall(`/orders/${orderId}/incident`, 'POST', {
+                reason: reason.trim(),
+                description: description.trim(),
+                damage_amount: damageAmount
+            });
+            if (!result) return;
+
+            showNotification({ title: 'Инцидент зарегистрирован', message: `Incident ID: ${result.incident_id}` });
+            loadOrders();
+            if (currentUser && currentUser.role === 'operator') {
+                loadSecurityAlerts();
+            }
+        };
+
+        async function loadSecurityAlerts() {
+            if (!currentUser || currentUser.role !== 'operator') return;
+
+            const list = document.getElementById('securityAlertsList');
+            const status = document.getElementById('securityAlertStatus').value;
+            const query = status ? `?status=${encodeURIComponent(status)}&limit=50` : '?limit=50';
+            list.innerHTML = '<div class="text-center p-4 text-gray-500">Загрузка...</div>';
+
+            const alerts = await apiCall(`/security/alerts${query}`);
+            list.innerHTML = '';
+
+            if (!alerts || alerts.length === 0) {
+                list.innerHTML = '<div class="text-center p-4 text-gray-500">Алертов нет</div>';
+                return;
+            }
+
+            alerts.forEach(alert => {
+                const item = document.createElement('div');
+                const severityClass = alert.severity === 'high'
+                    ? 'border-red-200 bg-red-50'
+                    : alert.severity === 'medium'
+                        ? 'border-yellow-200 bg-yellow-50'
+                        : 'border-gray-200 bg-gray-50';
+                const resolveButton = alert.status === 'open'
+                    ? `<button onclick="resolveSecurityAlert('${alert.id}')" class="bg-green-500 text-white px-3 py-1 rounded text-xs hover:bg-green-600 transition-colors duration-300">Закрыть</button>`
+                    : '';
+
+                item.className = `border ${severityClass} rounded p-3`;
+                item.innerHTML = `
+                    <div class="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+                        <div>
+                            <div class="font-semibold">${escapeHTML(alert.code)} · ${escapeHTML(alert.severity)} · ${escapeHTML(alert.status)}</div>
+                            <div class="text-gray-600 mt-1">${escapeHTML(alert.message || '-')}</div>
+                            <div class="text-xs text-gray-500 mt-2">
+                                source: ${escapeHTML(alert.source || '-')} · order: ${escapeHTML(alert.order_id || '-')} · ${escapeHTML(formatDate(alert.created_at))}
+                            </div>
+                        </div>
+                        <div class="flex gap-2">${alert.order_id ? `<button onclick="viewOrder('${alert.order_id}')" class="bg-gray-200 px-3 py-1 rounded text-xs hover:bg-gray-300 transition-colors duration-300">Заказ</button>` : ''}${resolveButton}</div>
+                    </div>
+                `;
+                list.appendChild(item);
+            });
+        }
+
+        window.resolveSecurityAlert = async function(alertId) {
+            const result = await apiCall(`/security/alerts/${alertId}/resolve`, 'POST');
+            if (!result) return;
+
+            showNotification({ title: 'Alert закрыт', message: `ID: ${alertId}`, type: 'info' });
+            loadSecurityAlerts();
+        };
+
+        async function loadDrones() {
+            if (!currentUser || currentUser.role !== 'operator') return;
+
+            const list = document.getElementById('dronesList');
+            list.innerHTML = '<div class="text-center p-4 text-gray-500">Загрузка...</div>';
+
+            const drones = await apiCall(`/operators/${currentUser.id}/drones`);
+            list.innerHTML = '';
+
+            if (!drones || drones.length === 0) {
+                list.innerHTML = '<div class="text-center p-4 text-gray-500">Дронов пока нет</div>';
+                return;
+            }
+
+            drones.forEach(drone => {
+                const item = document.createElement('div');
+                item.className = 'border border-gray-200 bg-gray-50 rounded p-3';
+                item.innerHTML = `
+                    <div class="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+                        <div>
+                            <div class="font-semibold">${escapeHTML(drone.name || drone.id)}</div>
+                            <div class="text-xs text-gray-500 mt-1">ID: ${escapeHTML(drone.id)} · status: ${escapeHTML(drone.status || '-')}</div>
+                        </div>
+                        <div>${renderGoals(drone.security_goals)}</div>
+                    </div>
+                `;
+                list.appendChild(item);
+            });
+        }
+
         // Привязываем кнопку обновления
         document.getElementById('refreshOrdersBtn').addEventListener('click', loadOrders);
+        document.getElementById('closeOrderDetailsBtn').addEventListener('click', () => {
+            document.getElementById('orderDetailsSection').classList.add('hidden');
+        });
+        document.getElementById('refreshSecurityAlertsBtn').addEventListener('click', loadSecurityAlerts);
+        document.getElementById('securityAlertStatus').addEventListener('change', loadSecurityAlerts);
+        document.getElementById('refreshDronesBtn').addEventListener('click', loadDrones);
+        document.getElementById('droneForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            if (!currentUser || currentUser.role !== 'operator') return;
+
+            const securityGoals = Array.from(document.querySelectorAll('input[name="drone_sec_goals"]:checked')).map(el => el.value);
+            const result = await apiCall(`/operators/${currentUser.id}/drones`, 'POST', {
+                name: document.getElementById('droneName').value.trim(),
+                status: document.getElementById('droneStatus').value,
+                security_goals: securityGoals
+            });
+            if (!result) return;
+
+            showNotification({ title: 'Дрон добавлен', message: result.id });
+            document.getElementById('droneForm').reset();
+            loadDrones();
+        });
 
         // Инициализация при загрузке
         try {
