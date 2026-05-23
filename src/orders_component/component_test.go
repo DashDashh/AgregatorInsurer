@@ -2,6 +2,7 @@ package orders_component
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ type fakeStore struct {
 	order    *domain.Order
 	drone    *domain.Drone
 	operator *domain.Operator
+	saveErr  error
 }
 
 func (f *fakeStore) GetCustomer(id string) (*domain.Customer, bool) {
@@ -24,6 +26,9 @@ func (f *fakeStore) GetCustomer(id string) (*domain.Customer, bool) {
 }
 
 func (f *fakeStore) SaveOrder(o *domain.Order) error {
+	if f.saveErr != nil {
+		return f.saveErr
+	}
 	f.order = o
 	return nil
 }
@@ -218,6 +223,170 @@ func TestHandleCreateOrderRejectsInvalidPayload(t *testing.T) {
 	}
 	if resp.Success {
 		t.Fatalf("expected invalid payload to fail: %+v", resp)
+	}
+}
+
+func TestHandleCreateOrderPersistsOrderWithDefaults(t *testing.T) {
+	payload, err := json.Marshal(models.CreateOrderRequest{
+		CustomerID:    "customer-1",
+		Description:   "inspect route",
+		Budget:        750,
+		SecurityGoals: []string{"CB1"},
+	})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+	store := &fakeStore{customer: &domain.Customer{ID: "customer-1"}}
+
+	resp, ok := NewStoreHandler(store).Handle(models.Request{
+		Action:        models.MsgCreateOrder,
+		Payload:       payload,
+		CorrelationID: "order-corr",
+	})
+	if !ok {
+		t.Fatal("Handle did not accept create_order")
+	}
+	if !resp.Success {
+		t.Fatalf("response failed: %+v", resp)
+	}
+	if store.order == nil {
+		t.Fatal("order was not saved")
+	}
+	if store.order.ID != "order-corr" || store.order.Status != domain.StatusSearching || store.order.MissionType != "delivery" {
+		t.Fatalf("saved order has unexpected defaults: %+v", store.order)
+	}
+	body, ok := resp.Payload.(models.CreateOrderResponse)
+	if !ok {
+		t.Fatalf("payload type = %T, want CreateOrderResponse", resp.Payload)
+	}
+	if body.OrderID != "order-corr" || body.Status != string(domain.StatusSearching) {
+		t.Fatalf("unexpected response payload: %+v", body)
+	}
+}
+
+func TestHandleCreateOrderRejectsMissingFieldsWithStore(t *testing.T) {
+	payload, err := json.Marshal(models.CreateOrderRequest{CustomerID: "customer-1"})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+
+	resp, ok := NewStoreHandler(&fakeStore{customer: &domain.Customer{ID: "customer-1"}}).Handle(models.Request{
+		Action:  models.MsgCreateOrder,
+		Payload: payload,
+	})
+	if !ok {
+		t.Fatal("Handle did not accept create_order")
+	}
+	if resp.Success {
+		t.Fatalf("expected missing fields to fail: %+v", resp)
+	}
+}
+
+func TestHandleCreateOrderRejectsUnknownCustomer(t *testing.T) {
+	payload, err := json.Marshal(models.CreateOrderRequest{
+		CustomerID:  "missing",
+		Description: "inspect route",
+	})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+
+	resp, ok := NewStoreHandler(&fakeStore{}).Handle(models.Request{
+		Action:  models.MsgCreateOrder,
+		Payload: payload,
+	})
+	if !ok {
+		t.Fatal("Handle did not accept create_order")
+	}
+	if resp.Success {
+		t.Fatalf("expected unknown customer to fail: %+v", resp)
+	}
+}
+
+func TestHandleCreateOrderReportsSaveError(t *testing.T) {
+	payload, err := json.Marshal(models.CreateOrderRequest{
+		CustomerID:  "customer-1",
+		Description: "inspect route",
+	})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+
+	resp, ok := NewStoreHandler(&fakeStore{
+		customer: &domain.Customer{ID: "customer-1"},
+		saveErr:  errors.New("db down"),
+	}).Handle(models.Request{
+		Action:  models.MsgCreateOrder,
+		Payload: payload,
+	})
+	if !ok {
+		t.Fatal("Handle did not accept create_order")
+	}
+	if resp.Success {
+		t.Fatalf("expected save error to fail: %+v", resp)
+	}
+}
+
+func TestHandleSelectExecutorRejectsMissingFieldsWithStore(t *testing.T) {
+	payload, err := json.Marshal(models.SelectExecutorRequest{OrderID: "order-1"})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+
+	resp, ok := NewStoreHandler(&fakeStore{order: &domain.Order{ID: "order-1"}}).Handle(models.Request{
+		Action:  models.MsgSelectExecutor,
+		Payload: payload,
+	})
+	if !ok {
+		t.Fatal("Handle did not accept select_executor")
+	}
+	if resp.Success {
+		t.Fatalf("expected missing operator to fail: %+v", resp)
+	}
+}
+
+func TestHandleSelectExecutorRejectsUnknownOrderWithStore(t *testing.T) {
+	payload, err := json.Marshal(models.SelectExecutorRequest{OrderID: "missing", OperatorID: "operator-1"})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+
+	resp, ok := NewStoreHandler(&fakeStore{}).Handle(models.Request{
+		Action:  models.MsgSelectExecutor,
+		Payload: payload,
+	})
+	if !ok {
+		t.Fatal("Handle did not accept select_executor")
+	}
+	if resp.Success {
+		t.Fatalf("expected unknown order to fail: %+v", resp)
+	}
+}
+
+func TestHandleAutoSearchExecutorRejectsUnknownOrder(t *testing.T) {
+	payload, err := json.Marshal(models.AutoSearchExecutorRequest{OrderID: "missing"})
+	if err != nil {
+		t.Fatalf("marshal payload: %v", err)
+	}
+
+	resp, ok := NewStoreHandler(&fakeStore{}).Handle(models.Request{
+		Action:  models.MsgAutoSearchExecutor,
+		Payload: payload,
+	})
+	if !ok {
+		t.Fatal("Handle did not accept auto_search_executor")
+	}
+	if resp.Success {
+		t.Fatalf("expected unknown order to fail: %+v", resp)
+	}
+}
+
+func TestCoverageScore(t *testing.T) {
+	if got := coverageScore(nil, []string{"CB1"}); got != 1 {
+		t.Fatalf("coverageScore with no requirements = %v, want 1", got)
+	}
+	if got := coverageScore([]string{"CB1", "CB2"}, []string{"CB2", "CB3"}); got != 0.5 {
+		t.Fatalf("coverageScore partial match = %v, want 0.5", got)
 	}
 }
 

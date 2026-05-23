@@ -14,6 +14,8 @@ import (
 type fakeOrderStore struct {
 	customer *store.Customer
 	order    *store.Order
+	drone    *store.Drone
+	operator *store.Operator
 }
 
 func (f *fakeOrderStore) GetCustomer(id string) (*store.Customer, bool) {
@@ -58,7 +60,10 @@ func (f *fakeOrderStore) UpdateOrderStatus(id string, status store.OrderStatus) 
 }
 
 func (f *fakeOrderStore) FindExecutorDrone([]string) (*store.Drone, *store.Operator, bool) {
-	return nil, nil, false
+	if f.drone == nil || f.operator == nil {
+		return nil, nil, false
+	}
+	return f.drone, f.operator, true
 }
 
 type fakeOrderPublisher struct {
@@ -266,6 +271,77 @@ func TestListOrdersReturnsNotFoundForUnknownCustomerQuery(t *testing.T) {
 	rec := httptest.NewRecorder()
 
 	h.ListOrders(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
+
+func TestAutoSearchExecutorSelectsDrone(t *testing.T) {
+	token, err := auth.NewToken("customer-1", "customer", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+	h := NewHandler(&fakeOrderStore{
+		order: &store.Order{
+			ID:            "order-1",
+			CustomerID:    "customer-1",
+			SecurityGoals: []string{"CB1", "CB2"},
+		},
+		drone: &store.Drone{
+			ID:            "drone-1",
+			OperatorID:    "operator-1",
+			Name:          "Drone Alpha",
+			SecurityGoals: []string{"CB1", "CB2", "CB3"},
+		},
+		operator: &store.Operator{ID: "operator-1", Name: "Operator Alpha"},
+	}, &fakeOrderPublisher{}, "test-secret")
+	req := httptest.NewRequest(http.MethodPost, "/orders/order-1/auto-search", strings.NewReader(`{"max_budget":1000}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	h.AutoSearchExecutor(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"drone_id":"drone-1"`) {
+		t.Fatalf("body does not contain selected drone: %s", rec.Body.String())
+	}
+}
+
+func TestAutoSearchExecutorForbidsAnotherCustomerOrder(t *testing.T) {
+	token, err := auth.NewToken("customer-2", "customer", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+	h := NewHandler(&fakeOrderStore{order: &store.Order{
+		ID:         "order-1",
+		CustomerID: "customer-1",
+	}}, &fakeOrderPublisher{}, "test-secret")
+	req := httptest.NewRequest(http.MethodPost, "/orders/order-1/auto-search", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	h.AutoSearchExecutor(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+}
+
+func TestAutoSearchExecutorReturnsNotFoundWhenNoDroneMatches(t *testing.T) {
+	token, err := auth.NewToken("operator-1", "operator", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+	h := NewHandler(&fakeOrderStore{order: &store.Order{
+		ID:            "order-1",
+		CustomerID:    "customer-1",
+		SecurityGoals: []string{"CB1"},
+	}}, &fakeOrderPublisher{}, "test-secret")
+	req := httptest.NewRequest(http.MethodPost, "/orders/order-1/auto-search", strings.NewReader(`{}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	h.AutoSearchExecutor(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}

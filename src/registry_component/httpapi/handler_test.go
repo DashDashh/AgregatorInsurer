@@ -511,3 +511,126 @@ func TestFindOperatorReturnsNotFound(t *testing.T) {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 	}
 }
+
+func TestRegisterDroneCreatesDroneForOperator(t *testing.T) {
+	token, err := auth.NewToken("operator-1", "operator", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+	repo := &fakeRegistryStore{operator: &store.Operator{ID: "operator-1"}}
+	h := NewHandler(repo, "test-secret")
+	req := httptest.NewRequest(http.MethodPost, "/operators/operator-1/drones", strings.NewReader(`{
+		"name": "Drone Alpha",
+		"security_goals": ["CB1", "CB2"]
+	}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	h.RegisterDrone(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusCreated, rec.Body.String())
+	}
+	if repo.drone == nil {
+		t.Fatal("drone was not saved")
+	}
+	if repo.drone.OperatorID != "operator-1" || repo.drone.Status != "available" {
+		t.Fatalf("drone = %+v", repo.drone)
+	}
+}
+
+func TestRegisterDroneRequiresAuth(t *testing.T) {
+	h := NewHandler(&fakeRegistryStore{}, "test-secret")
+	req := httptest.NewRequest(http.MethodPost, "/operators/operator-1/drones", strings.NewReader(`{"name":"Drone Alpha"}`))
+	rec := httptest.NewRecorder()
+
+	h.RegisterDrone(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusUnauthorized)
+	}
+}
+
+func TestRegisterDroneForbidsAnotherOperator(t *testing.T) {
+	token, err := auth.NewToken("operator-2", "operator", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+	h := NewHandler(&fakeRegistryStore{operator: &store.Operator{ID: "operator-1"}}, "test-secret")
+	req := httptest.NewRequest(http.MethodPost, "/operators/operator-1/drones", strings.NewReader(`{"name":"Drone Alpha"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	h.RegisterDrone(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
+	}
+}
+
+func TestRegisterDroneRejectsMissingName(t *testing.T) {
+	token, err := auth.NewToken("operator-1", "operator", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+	h := NewHandler(&fakeRegistryStore{operator: &store.Operator{ID: "operator-1"}}, "test-secret")
+	req := httptest.NewRequest(http.MethodPost, "/operators/operator-1/drones", strings.NewReader(`{"security_goals":["CB1"]}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	h.RegisterDrone(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadRequest)
+	}
+}
+
+func TestListDronesReturnsOperatorDrones(t *testing.T) {
+	token, err := auth.NewToken("operator-1", "operator", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+	h := NewHandler(&fakeRegistryStore{
+		operator: &store.Operator{ID: "operator-1"},
+		drone:    &store.Drone{ID: "drone-1", OperatorID: "operator-1", Name: "Drone Alpha"},
+	}, "test-secret")
+	req := httptest.NewRequest(http.MethodGet, "/operators/operator-1/drones", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	h.ListDrones(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d, body=%s", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "drone-1") {
+		t.Fatalf("body does not contain drone: %s", rec.Body.String())
+	}
+}
+
+func TestListDronesReturnsNotFoundForUnknownOperator(t *testing.T) {
+	token, err := auth.NewToken("operator-1", "operator", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+	h := NewHandler(&fakeRegistryStore{}, "test-secret")
+	req := httptest.NewRequest(http.MethodGet, "/operators/operator-1/drones", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	h.ListDrones(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
+
+func TestGetOperatorReturnsNotFound(t *testing.T) {
+	token, err := auth.NewToken("operator-1", "operator", "test-secret")
+	if err != nil {
+		t.Fatalf("NewToken returned error: %v", err)
+	}
+	h := NewHandler(&fakeRegistryStore{}, "test-secret")
+	req := httptest.NewRequest(http.MethodGet, "/operators/operator-1", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+
+	h.GetOperator(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
+	}
+}
